@@ -141,7 +141,7 @@ PKGS_BASE=(
     discover flatpak
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-kde
     # --- KDE applications / utilities ---
-    ark dolphin dolphin-plugins filelight koko isoimagewriter kate kcalc
+    ark dolphin dolphin-plugins filelight koko isoimagewriter kate
     kcharselect kclock kcron kdf kdialog kjournald kolourpaint konsole kup ksystemlog
     libnotify
     ktorrent kwalletmanager kweather okular partitionmanager sweeper
@@ -194,6 +194,9 @@ PKGS_PRINT=(
 PKGS_SPELL=( hunspell hunspell-en_us )
 
 PKGS_WINE=( wine wine-mono )
+
+# Built from the AUR in step 6, unless a configured repository carries them.
+PKGS_AUR=( qt-calc )
 
 # AUR helpers offered in step 3. Both are in Chaotic-AUR, so they install with
 # plain pacman once step 1 has run; only one (or neither) may be chosen.
@@ -371,6 +374,42 @@ pac_remove()
     else
         fail "Could not remove: ${present[*]} (still required by something?)"
     fi
+}
+
+# Clone and build one AUR package as the current user. Starts from a clean
+# directory each time so that retry can call it again.
+aur_build()
+{
+    local src="$WORKDIR/aur-$1"
+    rm -rf "$src"
+    git clone --depth 1 "https://aur.archlinux.org/$1.git" "$src" || return 1
+    # -s installs the build dependencies, -r removes them again afterwards.
+    ( cd "$src" && makepkg -sri --noconfirm )
+}
+
+# Install AUR packages without needing an AUR helper. Anything a configured
+# repository carries is installed from there instead of being built.
+aur_install()
+{
+    local pkg rc=0
+    for pkg in "$@"
+    do
+        pacman -Qq "$pkg" >/dev/null 2>&1 && continue
+
+        if pacman -Si "$pkg" >/dev/null 2>&1
+        then
+            pac_install "$pkg" || rc=1
+            continue
+        fi
+
+        info "Building $pkg from the AUR..."
+        if ! pac_install git base-devel || ! retry aur_build "$pkg"
+        then
+            err "Could not build $pkg from the AUR."
+            rc=1
+        fi
+    done
+    return "$rc"
 }
 
 flatpak_install()
@@ -859,32 +898,12 @@ install_aur_helper()
     esac
 
     # Chaotic-AUR carries both, so this is a normal package install if step 1
-    # succeeded.
-    if pacman -Si "$pick" >/dev/null 2>&1
+    # succeeded, and an AUR build otherwise.
+    if aur_install "$pick"
     then
-        if pac_install "$pick"
-        then
-            ok "$pick installed."
-        else
-            fail "Could not install $pick."
-        fi
-        return 0
-    fi
-
-    # Otherwise fall back to building it from the AUR by hand.
-    warn "$pick is not in any configured repository; building it from the AUR."
-    if ! pac_install git base-devel
-    then
-        fail "Could not install git/base-devel; skipping $pick."
-        return 1
-    fi
-    local src="$WORKDIR/$pick"
-    if git clone --depth 1 "https://aur.archlinux.org/${pick}.git" "$src" >/dev/null 2>&1 \
-       && ( cd "$src" && makepkg -si --noconfirm >/dev/null 2>&1 )
-    then
-        ok "$pick built and installed."
+        ok "$pick installed."
     else
-        fail "Could not build $pick from the AUR."
+        fail "Could not install $pick."
     fi
 }
 
@@ -1213,6 +1232,13 @@ install_base_packages()
         fail "Some core packages failed to install."
     fi
 
+    if aur_install "${PKGS_AUR[@]}"
+    then
+        ok "AUR packages installed: ${PKGS_AUR[*]}"
+    else
+        fail "Some AUR packages failed to install (see above)."
+    fi
+
     pac_remove "${PKGS_REMOVE[@]}"
 
     setup_login_manager
@@ -1427,6 +1453,21 @@ deploy_userchrome()
     ok "$label: userChrome.css -> ${profile/#$HOME/\~}/chrome/"
 }
 
+# Both variants are installed so switching light/dark later needs no re-run.
+deploy_willow_themes()
+{
+    local deco
+    for deco in WillowDark WillowLight
+    do
+        if [[ -d "$LOOSE/Window Decorations/$deco" ]]
+        then
+            mkdir -p "$HOME/.local/share/aurorae/themes"
+            cp -r "$LOOSE/Window Decorations/$deco" "$HOME/.local/share/aurorae/themes/"
+            ok "$deco -> ~/.local/share/aurorae/themes/$deco"
+        fi
+    done
+}
+
 deploy_loose_files()
 {
     step "9. Deploying the loose/ configuration files"
@@ -1461,18 +1502,8 @@ deploy_loose_files()
         info "Thunderbird: not installed / never launched -- skipped."
     fi
 
-    # --- Window decoration themes (step 11 applies whichever was chosen) ---
-    # Both variants are installed so switching light/dark later needs no re-run.
-    local deco
-    for deco in WillowDark WillowLight
-    do
-        if [[ -d "$LOOSE/Window Decorations/$deco" ]]
-        then
-            mkdir -p "$HOME/.local/share/aurorae/themes"
-            cp -r "$LOOSE/Window Decorations/$deco" "$HOME/.local/share/aurorae/themes/"
-            ok "$deco -> ~/.local/share/aurorae/themes/$deco"
-        fi
-    done
+    # --- Window decoration themes (step 15 applies whichever was chosen) ---
+    deploy_willow_themes
 
     # --- Reference docs, kept out of any profile on purpose ---
     local doc="$cfg/documentation (DO NOT PUT IN FIREFOX PROFILE).txt"
@@ -1661,7 +1692,63 @@ choose_theme_mode()
 run_theme_mode()
 {
     choose_theme_mode
+
+    # Applying a global theme resets the cursor and window decoration to
+    # Breeze. Steps 14 and 15 set them again, but when either is not part of
+    # this run, put back what was there before.
+    local cursor library deco
+    cursor="$(kreadconfig6 --file kcminputrc --group Mouse --key cursorTheme 2>/dev/null)"
+    library="$(kreadconfig6 --file kwinrc --group org.kde.kdecoration2 --key library 2>/dev/null)"
+    deco="$(kreadconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme 2>/dev/null)"
+
     apply_theme_mode
+
+    if ! step_selected 14 && [[ -n "$cursor" ]]
+    then
+        apply_cursor "$cursor"
+        ok "Kept the $cursor cursor."
+    fi
+    if ! step_selected 15 && [[ -n "$library" && -n "$deco" ]]
+    then
+        deco="$(matching_decoration "$deco")"
+        apply_decoration "$library" "$deco"
+        ok "Kept the window decoration (${deco#__aurorae__svg__})."
+    fi
+}
+
+# Swap a Willow theme for its light or dark counterpart to suit THEME_MODE.
+# Anything else, or a variant with no installed counterpart, is left as it is.
+matching_decoration()
+{
+    local swapped
+    if [[ "$THEME_MODE" == "light" ]]
+    then
+        swapped="${1/WillowDark/WillowLight}"
+    else
+        swapped="${1/WillowLight/WillowDark}"
+    fi
+    [[ -d "$HOME/.local/share/aurorae/themes/${swapped#__aurorae__svg__}" ]] || swapped="$1"
+    printf '%s\n' "$swapped"
+}
+
+# Set the cursor theme. Fails if it could not be applied to the live session.
+# The tool does nothing when the config already names the theme, so it has to
+# run before the config is written, not after.
+apply_cursor()
+{
+    local rc=0
+    plasma-apply-cursortheme "$1" >/dev/null 2>&1 || rc=1
+    kw "$HOME/.config/kcminputrc" Mouse cursorTheme "$1"
+    return "$rc"
+}
+
+# Set the decoration plugin and theme, and have a running KWin pick it up.
+apply_decoration()
+{
+    kw "$HOME/.config/kwinrc" org.kde.kdecoration2 library "$1"
+    kw "$HOME/.config/kwinrc" org.kde.kdecoration2 theme "$2"
+    qdbus6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 \
+        || qdbus org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
 }
 
 apply_theme_mode()
@@ -1755,16 +1842,13 @@ configure_cursor()
         return 1
     fi
 
-    kw "$HOME/.config/kcminputrc" Mouse cursorTheme Breeze_Light
     # Also point the Xcursor default at it, for apps outside Plasma.
     mkdir -p "$HOME/.icons/default"
     printf '[Icon Theme]\nInherits=Breeze_Light\n' > "$HOME/.icons/default/index.theme"
 
-    if command -v plasma-apply-cursortheme >/dev/null
+    if apply_cursor Breeze_Light
     then
-        plasma-apply-cursortheme Breeze_Light >/dev/null 2>&1 \
-            && ok "Cursor theme applied live." \
-            || ok "Cursor theme set (takes effect after logout)."
+        ok "Cursor theme applied live."
     else
         ok "Cursor theme set (takes effect after logout)."
     fi
@@ -1775,36 +1859,37 @@ configure_cursor()
 configure_decorations()
 {
     # Running this on its own (--only decorations) means no light/dark choice
-    # was made, so take it from the look-and-feel already in use.
+    # was made, so take it from the look-and-feel already in use. Plasma leaves
+    # the key out when it is the default, Breeze, which is light.
     if (( ! THEME_CHOSEN ))
     then
         local laf
         laf="$(kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage 2>/dev/null)"
-        if [[ -n "$laf" && "$laf" != *dark* ]]
+        if [[ "$laf" == *dark* ]]
         then
-            DECORATION_THEME="WillowLight"
-        else
             DECORATION_THEME="WillowDark"
+        else
+            DECORATION_THEME="WillowLight"
         fi
     fi
 
     step "15. Window decorations ($DECORATION_THEME)"
     local theme_dir="$HOME/.local/share/aurorae/themes/$DECORATION_THEME"
 
+    # Step 9 normally installs the themes; fetch them if it has not been run.
+    if [[ ! -d "$theme_dir" ]]
+    then
+        [[ -n "$LOOSE" ]] || fetch_payload
+        deploy_willow_themes
+    fi
     if [[ ! -d "$theme_dir" ]]
     then
         fail "$DECORATION_THEME aurorae theme is missing; skipping."
         return 1
     fi
 
-    local f="$HOME/.config/kwinrc"
-    kw "$f" org.kde.kdecoration2 library org.kde.kwin.aurorae.v2
-    kw "$f" org.kde.kdecoration2 theme "__aurorae__svg__$DECORATION_THEME"
-    kw "$f" org.kde.kdecoration2 ButtonsOnLeft "M"
-
-    # Ask KWin to pick it up now if a session is running.
-    qdbus6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 \
-        || qdbus org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    kw "$HOME/.config/kwinrc" org.kde.kdecoration2 ButtonsOnLeft "M"
+    apply_decoration org.kde.kwin.aurorae.v2 "__aurorae__svg__$DECORATION_THEME"
 
     ok "$DECORATION_THEME set as the window decoration."
 }
@@ -1884,7 +1969,7 @@ configure_panels()
     # Tray items are taken from the main monitor's panel on the reference
     # system, minus anything whose providing app this script doesn't install:
     # firewall-applet, polychromatic-tray-applet and Proton Mail Bridge.
-    local extra_items="org.kde.plasma.keyboardindicator,org.kde.plasma.devicenotifier,org.kde.kdeconnect,org.kde.plasma.clipboard,org.kde.plasma.networkmanagement,org.kde.plasma.mediacontroller,org.kde.plasma.manage-inputmethod,org.kde.plasma.bluetooth,org.kde.plasma.printmanager,org.kde.plasma.notifications,org.kde.kscreen,org.kde.plasma.cameraindicator,org.kde.plasma.keyboardlayout,org.kde.plasma.volume,org.kde.plasma.vault,org.kde.plasma.brightness,org.kde.plasma.kclock_1x2,org.kde.plasma.weather,org.kde.plasma.battery"
+    local extra_items="org.kde.plasma.keyboardindicator,org.kde.plasma.devicenotifier,org.kde.kdeconnect,org.kde.plasma.clipboard,org.kde.plasma.networkmanagement,org.kde.plasma.mediacontroller,org.kde.plasma.manage-inputmethod,org.kde.plasma.bluetooth,org.kde.plasma.printmanager,org.kde.plasma.notifications,org.kde.kscreen,org.kde.plasma.cameraindicator,org.kde.plasma.keyboardlayout,org.kde.plasma.volume,org.kde.plasma.vault,org.kde.plasma.brightness,org.kde.plasma.kclock_1x2,org.kde.plasma.weather,org.kde.plasma.battery,org.kde.plasma.dwellclicker"
 
     local hidden_items="org.kde.plasma.brightness,org.kde.plasma.keyboardlayout,org.kde.plasma.clipboard,org.kde.plasma.weather,org.kde.plasma.battery"
     (( INSTALL_THUNDERBIRD )) && hidden_items="${hidden_items},Thunderbird"

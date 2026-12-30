@@ -55,7 +55,12 @@ an unknown step is an error rather than a silent no-op.
 
 A partial run only asks for `sudo` if a selected step actually needs it, so
 `--only panels` or `--only dolphin,imageviewer` runs without a password prompt.
-It only downloads the `loose/` payload when step 9 or step 11 is selected.
+It only downloads the `loose/` payload when step 9 or step 11 is selected, or
+when step 15 finds the Willow themes missing.
+
+Applying a global theme resets the cursor and window decoration to Breeze. When
+step 13 runs without steps 14 and 15, it puts back whatever was set before,
+swapping Willow Dark and Willow Light to match the mode you picked.
 
 Steps are mostly independent, with one link worth knowing: step 15 (window
 decorations) follows the light/dark choice from step 13. Run on its own, it
@@ -70,7 +75,7 @@ infers the variant from the look-and-feel already in use instead.
 | 3 | Offers to install an AUR helper (yay or paru), unless one is already there |
 | 4 | Installs `bluez`/`bluez-utils`, enables and starts `bluetooth.service` |
 | 5 | If more than one kernel is installed, asks which one the bootloader should start by default |
-| 6 | Installs the KDE/Plasma package set, Discover, Flatpak and the XDG portals; adds Flathub; removes superseded packages; makes Plasma Login Manager the display manager |
+| 6 | Installs the KDE/Plasma package set, `qt-calc` from the AUR, Discover, Flatpak and the XDG portals; adds Flathub; removes superseded packages; makes Plasma Login Manager the display manager |
 | 7 | Asks which browsers you want (Floorp / Firefox / Ungoogled Chromium / Brave), installs them as Flatpaks, and grants Floorp read/write access to `$HOME` |
 | 8 | Asks whether to install Thunderbird |
 | 9 | Deploys the `loose/` files (`userChrome.css` per browser profile, both Willow themes, reference notes) |
@@ -176,12 +181,16 @@ idempotent.
   Skipped entirely if `[chaotic-aur]` is already present. This is a third-party
   repository. Adding it means trusting its maintainers to ship packages that
   run as root on your machine.
+- **AUR packages** listed in `PKGS_AUR` (currently `qt-calc`) are installed in
+  step 6 with `git` + `makepkg`, so they work even if you chose no AUR helper.
+  Build dependencies are removed again afterwards, and a package that a
+  configured repository carries is installed from there instead.
 - **`koko` instead of Gwenview.** As of KDE Gear 26.08 it is
-  [proposed as Gwenview's replacement][photos] (it ships under the menu name
-  "Photos" at the moment). The script installs `koko` and removes `gwenview` if
-  a previous install left it behind (`pacman -Rns`, skipped when it isn't
-  installed, reported rather than forced if something still requires it). Add
-  packages to `PKGS_REMOVE` to retire others the same way.
+  [proposed as Gwenview's replacement][photos]. The script installs `koko` and
+  removes `gwenview` if a previous install left it behind (`pacman -Rns`,
+  skipped when it isn't installed, reported rather than forced if something
+  still requires it). Add packages to `PKGS_REMOVE` to retire others the same
+  way.
 
 [photos]: https://pointieststick.com/2026/09/06/photos-a-proposed-replacement-for-gwenview/
 
@@ -196,8 +205,8 @@ idempotent.
   `~/.config/mimeapps.list`, which is what makes System Settings show it. The
   other image types it handles are set as defaults too, so every image actually
   opens in it. Video types it also claims are left alone. The app's display
-  name (currently "Photos") is read from its `.desktop` file at run time rather
-  than hardcoded, since upstream has changed it before.
+  name is read from its `.desktop` file at run time rather than hardcoded, since
+  upstream has changed it before (Photos in 26.08, Koko again in 26.12).
 - **Application menu cleanup (step 21)** is opt-in. It hides these entries:
   Icon Browser, Meld, Qt Assistant, Qt D-Bus Viewer, Qt Linguist, Qt Widgets
   Designer, Qt V4L2 test Utility, Qt V4L2 video capture utility, UXTerm, XTerm
