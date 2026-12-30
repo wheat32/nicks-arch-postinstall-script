@@ -282,6 +282,7 @@ STEPS=(
     "20|install_office|Office suite|office|1"
     "21|tidy_application_menu|Application menu cleanup|menu|0"
     "22|add_trash_to_desktops|Trash icon on every desktop|trash|1"
+    "23|style_window_buttons|Windows-style browser buttons|buttons|0"
 )
 
 # Steps chosen for this run, as numbers. Filled in by parse_args.
@@ -677,6 +678,8 @@ INTRO
     - Your Plasma panels are deleted and rebuilt, which resets pinned
       launchers back to the defaults
     - Configuration files are downloaded from GitHub, not read from disk
+    - Close your browsers and Thunderbird first: the step that styles their
+      window buttons skips any that are open
 
   Only the steps listed above will run. Nothing has been changed yet.
 
@@ -1473,35 +1476,6 @@ deploy_loose_files()
     step "9. Deploying the loose/ configuration files"
     local cfg="$LOOSE/Application Configurations"
 
-    # --- Floorp (Flatpak) ---
-    deploy_userchrome "Floorp" "$cfg/Floorp/chrome/userChrome.css" \
-        "$HOME/.var/app/one.ablaze.floorp/.floorp"
-
-    # --- Firefox (Flatpak first, then a native install) ---
-    if [[ -d "$HOME/.var/app/org.mozilla.firefox/.mozilla/firefox" ]]
-    then
-        deploy_userchrome "Firefox (Flatpak)" "$cfg/Firefox/chrome/userChrome.css" \
-            "$HOME/.var/app/org.mozilla.firefox/.mozilla/firefox"
-    else
-        deploy_userchrome "Firefox" "$cfg/Firefox/chrome/userChrome.css" \
-            "$HOME/.mozilla/firefox"
-    fi
-
-    # --- Thunderbird ---
-    local tb_root="" r
-    for r in "$HOME/.var/app/org.mozilla.thunderbird/.thunderbird" \
-             "$HOME/.var/app/org.mozilla.Thunderbird/.thunderbird" \
-             "$HOME/.thunderbird"
-    do
-        [[ -d "$r" ]] && { tb_root="$r"; break; }
-    done
-    if [[ -n "$tb_root" ]]
-    then
-        deploy_userchrome "Thunderbird" "$cfg/Thunderbird/chrome/userChrome.css" "$tb_root"
-    else
-        info "Thunderbird: not installed / never launched -- skipped."
-    fi
-
     # --- Window decoration themes (step 15 applies whichever was chosen) ---
     deploy_willow_themes
 
@@ -1512,12 +1486,6 @@ deploy_loose_files()
         mkdir -p "$HOME/Documents/Arch Postinstall"
         cp "$doc" "$HOME/Documents/Arch Postinstall/"
         ok "Reference notes -> ~/Documents/Arch Postinstall/"
-    fi
-
-    if (( INSTALL_FLOORP || INSTALL_THUNDERBIRD ))
-    then
-        info "Note: a freshly installed Flatpak has no profile until you launch it once."
-        info "      If something was skipped above, launch the app and re-run this script."
     fi
 }
 
@@ -2354,6 +2322,36 @@ EOF
     fi
 }
 
+# ------------------------------------------ 23. browser window buttons ------
+
+# windows-buttons.sh goes first because it creates a profile for any app that has
+# never been opened. The userChrome.css files in loose/ then add the remaining
+# layout rules, and import the stylesheet it wrote.
+style_window_buttons()
+{
+    step "23. Windows-style browser buttons"
+
+    if ! bash "$LOOSE/windows-buttons.sh"
+    then
+        fail "Not every app got its window buttons (see above). Re-run with --only buttons."
+    fi
+
+    local cfg="$LOOSE/Application Configurations" var="$HOME/.var/app" entry label root
+    for entry in "Firefox|$HOME/.mozilla/firefox" \
+                 "Firefox|$HOME/.config/mozilla/firefox" \
+                 "Firefox|$var/org.mozilla.firefox/.mozilla/firefox" \
+                 "Firefox|$var/org.mozilla.firefox/config/mozilla/firefox" \
+                 "Floorp|$var/one.ablaze.floorp/.floorp" \
+                 "Floorp|$var/one.ablaze.floorp/config/floorp" \
+                 "Thunderbird|$var/org.mozilla.thunderbird/.thunderbird" \
+                 "Thunderbird|$var/org.mozilla.thunderbird/config/thunderbird"
+    do
+        IFS='|' read -r label root <<< "$entry"
+        [[ -f "$root/profiles.ini" ]] || continue
+        deploy_userchrome "$label" "$cfg/$label/chrome/userChrome.css" "$root"
+    done
+}
+
 # ---------------------------------------------------------------- main ------
 
 main()
@@ -2363,8 +2361,8 @@ main()
 
     preflight
 
-    # Steps 9 and 11 are the ones that read files out of the payload.
-    if step_selected 9 || step_selected 11
+    # Steps 9, 11 and 23 are the ones that read files out of the payload.
+    if step_selected 9 || step_selected 11 || step_selected 23
     then
         fetch_payload
     fi

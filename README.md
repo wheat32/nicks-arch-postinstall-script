@@ -55,7 +55,7 @@ an unknown step is an error rather than a silent no-op.
 
 A partial run only asks for `sudo` if a selected step actually needs it, so
 `--only panels` or `--only dolphin,imageviewer` runs without a password prompt.
-It only downloads the `loose/` payload when step 9 or step 11 is selected, or
+It only downloads the `loose/` payload when step 9, 11 or 23 is selected, or
 when step 15 finds the Willow themes missing.
 
 Applying a global theme resets the cursor and window decoration to Breeze. When
@@ -78,7 +78,7 @@ infers the variant from the look-and-feel already in use instead.
 | 6 | Installs the KDE/Plasma package set, `qt-calc` from the AUR, Discover, Flatpak and the XDG portals; adds Flathub; removes superseded packages; makes Plasma Login Manager the display manager |
 | 7 | Asks which browsers you want (Floorp / Firefox / Ungoogled Chromium / Brave), installs them as Flatpaks, and grants Floorp read/write access to `$HOME` |
 | 8 | Asks whether to install Thunderbird |
-| 9 | Deploys the `loose/` files (`userChrome.css` per browser profile, both Willow themes, reference notes) |
+| 9 | Deploys the `loose/` files (both Willow themes, reference notes) |
 | 10 | Asks whether to install the KDE games |
 | 11 | Writes the Dolphin settings, shows the menubar, and applies the toolbar/menu layout |
 | 12 | Makes the `koko` image viewer the system default |
@@ -92,6 +92,7 @@ infers the variant from the look-and-feel already in use instead.
 | 20 | Asks which office suites you want (LibreOffice / Collabora Office), same numbered selection as the browsers |
 | 21 | Offers to hide developer/diagnostic entries from the application menu |
 | 22 | Puts a Trash icon on the desktop of every user, and seeds `/etc/skel` for future ones |
+| 23 | Gives browsers and Thunderbird Windows-style window buttons that match Willow, and deploys their `userChrome.css` |
 
 It is safe to re-run: package installs use `--needed` and config writes are
 idempotent.
@@ -131,9 +132,13 @@ idempotent.
   anyway. If a future Dolphin raises its own `version=` above the one in the
   shipped `dolphinui.rc`, KXMLGUI may discard the toolbar customization and
   fall back to defaults.
-- **Step 9** can only place `userChrome.css` in a profile that already exists.
-  A freshly installed Flatpak has no profile until you launch it once. If the
-  script reports a skip, start the app and re-run.
+- **Step 23 styles window buttons** in Firefox, Floorp, Thunderbird, Brave and
+  Ungoogled Chromium, whichever are installed. Close them first: an app that is
+  open is skipped, and you can finish later with `--only buttons`. An app that
+  has never been opened gets its profile created automatically. Brave and
+  Chromium are also switched to the "Use GTK" theme, which the buttons need.
+  The work is done by `loose/windows-buttons.sh`, which runs on its own too, and
+  `bash windows-buttons.sh --undo` takes the buttons off again.
 - **Step 18** needs a running Plasma session. It deletes the existing panels and
   recreates one per screen, so pinned launchers go back to the defaults. The
   layout is copied from the main monitor (the ASUS XG27ACDNG on DP-4):
